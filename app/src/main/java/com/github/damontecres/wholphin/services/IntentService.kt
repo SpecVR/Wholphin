@@ -38,6 +38,24 @@ class IntentService
                 return IntentResult.NoOp
             }
 
+            // From our own home screen: straight to the film, and nothing behind it, so Back goes home
+            if (intent.getBooleanExtra(EXTRA_DIRECT, false)) {
+                val itemId = intent.getStringParam("itemId")?.toUUIDOrNull() ?: return IntentResult.Error("Cannot start playback with no itemId")
+                val userId = intent.getStringParam(INTENT_USER_ID)?.toUUIDOrNull()
+                if (userId == null || serverRepository.currentUser?.id != userId) prepare(intent)?.let { return it }
+                return IntentResult.Target(
+                    listOf(
+                        Destination.Playback(
+                            itemId = itemId,
+                            positionMs = intent.getLongParam("position")?.coerceAtLeast(0) ?: 0L,
+                            opened = System.currentTimeMillis(),
+                        ),
+                    ),
+                    addHomeToBackStack = false,
+                    direct = true,
+                )
+            }
+
             val result = prepare(intent)
             if (result != null) {
                 return result
@@ -200,6 +218,8 @@ class IntentService
             const val INTENT_SERVER_ID = "serverId"
             const val INTENT_USER_ID = "userId"
 
+            const val EXTRA_DIRECT = "direct"
+
             const val ACTION_PLAYBACK = "com.github.damontecres.wholphin.PLAYBACK"
         }
     }
@@ -214,5 +234,6 @@ sealed interface IntentResult {
     data class Target(
         val destinations: List<Destination>,
         val addHomeToBackStack: Boolean = true,
+        val direct: Boolean = false,
     ) : IntentResult
 }

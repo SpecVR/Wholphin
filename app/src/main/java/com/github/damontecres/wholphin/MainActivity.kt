@@ -70,6 +70,9 @@ import com.github.damontecres.wholphin.util.DebugLogTree
 import com.github.damontecres.wholphin.util.ExceptionHandler
 import com.github.damontecres.wholphin.util.WholphinDispatchers
 import com.github.damontecres.wholphin.util.requestSerializersModule
+import com.github.damontecres.wholphin.home.Ready
+import android.os.Build
+import androidx.activity.OnBackPressedCallback
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -190,6 +193,7 @@ class MainActivity : AppCompatActivity() {
                     backStack = backStack.toMutableList().apply { removeAt(lastIndex) }
                 }
             }
+            if (backStack.isEmpty()) backStack = listOf(Destination.Home()) // a film opened directly has nothing behind it
             navigationManager.backStack = NavBackStack(*backStack.toTypedArray())
         } else {
             navigationManager.backStack = NavBackStack(Destination.Home())
@@ -227,6 +231,8 @@ class MainActivity : AppCompatActivity() {
             playerBackend = prefs.playbackPreferences.playerBackend
         }
 
+        onBackPressedDispatcher.addCallback(this, backHome)
+        openedDirectly(intent)
         viewModel.appStart(intent)
         setContent {
             MaterialTheme(colorScheme = PurpleThemeColors.darkScheme) {
@@ -286,6 +292,60 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // ---- Opened by our own home screen
+
+    /** With no page behind the film, Back returns to the home screen. This stays alive behind it, so the next film opens faster. */
+    private val backHome =
+        object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() = leaveForHome()
+        }
+
+    private fun leaveForHome() {
+        runOnUiThread {
+            navigationManager.leave = null
+            backHome.isEnabled = false
+            moveTaskToBack(true)
+            navigationManager.replace(Destination.Home())
+        }
+    }
+
+    /**
+     * Stay see-through, with the home screen's picture still showing behind, until the film's own picture is there.
+     * Everything is laid out and drawn as usual meanwhile: the film's surface needs that to exist.
+     */
+    private var hidden = 0
+    private var restarted = false
+
+    private fun openedDirectly(intent: Intent?) {
+        val direct = intent?.getBooleanExtra(IntentService.EXTRA_DIRECT, false) == true
+        restarted = false
+        backHome.isEnabled = direct
+        navigationManager.leave = if (direct) ::leaveForHome else null
+        show()
+        if (!direct || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
+        setTranslucent(true)
+        window.attributes = window.attributes.apply { alpha = 0f }
+        val turn = ++hidden
+        val reveal = Runnable { if (hidden == turn) show() }
+        Ready.onPicture = { window.decorView.post(reveal) }
+        // Something's slow: better to show the loading page than nothing
+        window.decorView.postDelayed(reveal, 3000)
+    }
+
+    private fun show() {
+        Ready.onPicture = null
+        if (window.attributes.alpha == 1f) return
+        hidden++
+        window.attributes = window.attributes.apply { alpha = 1f }
+        // Once this window covers everything, the home screen behind it can rest
+        val turn = hidden
+        window.decorView.postDelayed({
+            if (hidden == turn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setTranslucent(false)
+        }, 300)
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (screensaverService.state.value.run { show || showDim }) {
             screensaverService.stop(false)
@@ -300,6 +360,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         Timber.d("onResume")
+        // Back from sleep, not from a new choice: the film was let go when the screen went off, so carry on from the home screen
+        if (restarted && navigationManager.leave != null && navigationManager.backStack.lastOrNull().isPlayback) leaveForHome()
+        restarted = false
         viewModel.appResume()
         lifecycleScope.launchDefault {
             screensaverService.pulse()
@@ -309,11 +372,12 @@ class MainActivity : AppCompatActivity() {
     override fun onRestart() {
         super.onRestart()
         Timber.d("onRestart")
+        restarted = true
         viewModel.appStart(null)
         if (!playExternalViewModel.launched.value) {
             // If restarting during playback that is not external, go back a page
             val lastDest = navigationManager.backStack.lastOrNull()
-            if (lastDest.isPlayback) {
+            if (lastDest.isPlayback && navigationManager.leave == null) {
                 Timber.v("onRestart: go back from playback")
                 navigationManager.goBack()
             }
@@ -386,6 +450,7 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         Timber.v("onNewIntent")
         setIntent(intent)
+        openedDirectly(intent)
         viewModel.appStart(intent)
     }
 
@@ -509,12 +574,16 @@ class MainActivityViewModel
                     if (current != null) {
                         Timber.i("Received valid intent, switching to AppContent")
 
-                        if (result.addHomeToBackStack) {
-                            navigationManager.reloadHome()
+                        if (result.direct) {
+                            withContext(WholphinDispatchers.Main) { navigationManager.replace(result.destinations.single()) }
                         } else {
-                            navigationManager.backStack.clear()
+                            if (result.addHomeToBackStack) {
+                                navigationManager.reloadHome()
+                            } else {
+                                navigationManager.backStack.clear()
+                            }
+                            navigationManager.backStack.addAll(result.destinations)
                         }
-                        navigationManager.backStack.addAll(result.destinations)
 
                         setupNavigationManager.navigateTo(
                             SetupDestination.AppContent(current),

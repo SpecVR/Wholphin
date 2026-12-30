@@ -77,6 +77,7 @@ import com.github.damontecres.wholphin.util.mpv.mpvDeviceProfile
 import com.github.damontecres.wholphin.util.profile.Codec
 import com.github.damontecres.wholphin.util.subtitleMimeTypes
 import com.github.damontecres.wholphin.util.supportItemKinds
+import com.github.damontecres.wholphin.home.Ready
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
@@ -227,6 +228,7 @@ class PlaybackViewModel
                     player.removeListener(it)
                 }
                 player.release()
+                Ready.finished(player)
                 mediaSession?.release()
             }
             jobs.forEach { it.cancel() }
@@ -262,10 +264,11 @@ class PlaybackViewModel
                 }
 
                 val playerCreation =
-                    playerFactory.createVideoPlayer(
-                        playerBackend,
-                        preferences.appPreferences,
-                    )
+                    (if (playerBackend == PlayerBackend.EXO_PLAYER) onMain { Ready.takePlayer(itemId) } else null)
+                        ?: playerFactory.createVideoPlayer(
+                            playerBackend,
+                            preferences.appPreferences,
+                        )
                 this.player = playerCreation.player
                 currentPlayer.update {
                     PlayerInstance(playerCreation.player, playerBackend, playerCreation.assHandler)
@@ -331,7 +334,8 @@ class PlaybackViewModel
                     }
                 }
             this.itemId = itemId
-            val queriedItem = api.userLibraryApi.getItem(itemId).content
+            Ready.settle(itemId)
+            val queriedItem = Ready.item(itemId) ?: api.userLibraryApi.getItem(itemId).content
             val playlistItem =
                 if (queriedItem.type.playable) {
                     PlaylistItem.Media(BaseItem(queriedItem, false))
@@ -672,8 +676,14 @@ class PlaybackViewModel
                 )
                 _state.update { it.copy(maxBitrate = maxBitrate) }
 
-                val response by
-                    api.mediaInfoApi
+                val ready =
+                    if (enableDirectPlay && enableDirectStream) {
+                        Ready.info(itemId, Ready.Choice(sourceId, audioIndex, subtitleIndex, maxBitrate))
+                    } else {
+                        null
+                    }
+                val response =
+                    ready ?: api.mediaInfoApi
                         .getPostedPlaybackInfo(
                             itemId,
                             PlaybackInfoDto(
@@ -700,7 +710,7 @@ class PlaybackViewModel
                                 enableTranscoding = true,
                                 autoOpenLiveStream = true,
                             ),
-                        )
+                        ).content
                 if (response.errorCode != null) {
                     Timber.e("Error in PostedPlaybackInfo: %s", response.errorCode)
                     _state.update { it.copy(loading = LoadingState.Error(response.errorCode?.serialName)) }
@@ -845,10 +855,18 @@ class PlaybackViewModel
                                 currentPlayback = playback,
                             )
                         }
-                        player.setMediaItem(
-                            mediaItem,
-                            positionMs,
-                        )
+                        // Made ready by the home screen: already loaded, in place and with these tracks. Loading it again would throw that away
+                        val held =
+                            externalSubtitle == null &&
+                                Ready.holds(player, mediaUrl, positionMs.takeIf { it != C.TIME_UNSET } ?: 0L)
+                        if (held) {
+                            player.replaceMediaItem(0, mediaItem) // same file, now with its title and picture
+                        } else {
+                            player.setMediaItem(
+                                mediaItem,
+                                positionMs,
+                            )
+                        }
                         val onFailure: () -> Unit = {
                             if (player is MpvPlayer && externalSubtitle != null) {
                                 // MpvPlayer may change tracks more than once to add external subtitles
@@ -868,7 +886,10 @@ class PlaybackViewModel
                             }
                         }
                         val onTracksChangedListener =
-                            if (transcodeType == PlayMethod.DIRECT_PLAY && (audioIndex != null || subtitleIndex != null)) {
+                            if (held) {
+                                onTracksChanged(player.currentTracks) // they were chosen while it was made ready
+                                null
+                            } else if (transcodeType == PlayMethod.DIRECT_PLAY && (audioIndex != null || subtitleIndex != null)) {
                                 TracksChangedListener(
                                     player = player,
                                     audioIndex = audioIndex,
@@ -1411,12 +1432,17 @@ class PlaybackViewModel
             }
         }
 
+        override fun onRenderedFirstFrame() {
+            Ready.onPicture?.invoke()
+        }
+
         override fun onCues(cueGroup: CueGroup) {
             _state.update { it.copy(subtitleCues = cueGroup.cues) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             Timber.e(error, "Playback error")
+            Ready.onPicture?.invoke() // show what went wrong
             viewModelScope.launch(WholphinDispatchers.Main + ExceptionHandler()) {
                 state.value.currentPlayback?.let {
                     when (it.playMethod) {

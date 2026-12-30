@@ -91,6 +91,8 @@ sealed class Destination(
         val forceTranscoding: Boolean = false,
         val backend: PlayerBackend? = null,
         val shuffle: Boolean = false,
+        /** Tells two starts of the same film at the same place apart, so the second gets a page (and player) of its own */
+        val opened: Long = 0,
     ) : Destination(true) {
         constructor(item: BaseItem) : this(item.id, item.resumeMs)
     }

@@ -34,12 +34,20 @@ class NavigationManager
         }
 
         /**
+         * Where Back leads when there's no page behind this one. Set while our own home screen opened the film.
+         */
+        @Volatile
+        var leave: (() -> Unit)? = null
+
+        /**
          * Go to the previous page
          */
         fun goBack() {
             synchronized(this) {
                 if (backStack.size > 1) {
                     backStack.removeLastOrNull()
+                } else {
+                    leave?.invoke()
                 }
             }
             log()

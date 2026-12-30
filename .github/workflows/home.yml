@@ -26,7 +26,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
-      - run: ./gradlew testDefaultDebugUnitTest
+      # Some tests fetch an Android image as they run, and that download sometimes drops. What arrived is
+      # kept, so a second go only has to fetch the rest. A test that's really broken fails both times.
+      - run: ./gradlew testDefaultDebugUnitTest || ./gradlew testDefaultDebugUnitTest
 
   build:
     runs-on: ubuntu-latest

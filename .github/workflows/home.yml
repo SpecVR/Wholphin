@@ -1,0 +1,52 @@
+name: Home build
+
+on:
+  push:
+    branches: [home]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read # the ffmpeg, AV1 and mpv parts come from GitHub's package registry
+
+concurrency:
+  group: home
+  cancel-in-progress: true
+
+env:
+  GRADLE_OPTS: "-Dorg.gradle.jvmargs='-Xmx12g -XX:MaxMetaspaceSize=1024m'"
+  ORG_GRADLE_PROJECT_WholphinExtensionsUsername: ${{ github.actor }}
+  ORG_GRADLE_PROJECT_WholphinExtensionsPassword: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - run: ./gradlew testDefaultDebugUnitTest
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # the version number comes from the tags
+      - uses: ./.github/actions/setup
+      - name: Build
+        env:
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: ./gradlew assembleDefaultRelease
+      - name: Check it has the playback parts
+        run: tools/check-parts.sh app/build/outputs/apk/default/release/*armeabi-v7a.apk tools/parts.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: wholphin-home
+          path: app/build/outputs/apk/default/release/*armeabi-v7a.apk
+          if-no-files-found: error
+          compression-level: 0

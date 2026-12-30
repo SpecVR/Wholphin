@@ -1,0 +1,17 @@
+libandroidx.graphics.path.so
+libasskt.so
+libass.so
+libavcodec.so
+libavdevice.so
+libavfilter.so
+libavformat.so
+libavutil.so
+libc++_shared.so
+libdatastore_shared_counter.so
+libdav1dJNI.so
+libdovi_android.so
+libffmpegJNI.so
+libmpv.so
+libplayer.so
+libswresample.so
+libswscale.so

@@ -3,6 +3,7 @@
 package com.github.damontecres.wholphin.home
 
 import android.media.MediaCodec
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.mediacodec.ForwardingMediaCodecAdapter
@@ -74,13 +75,30 @@ class FrameTimesCodecAdapterFactory(
     private val delegate: MediaCodecAdapter.Factory,
 ) : MediaCodecAdapter.Factory {
     override fun createAdapter(configuration: MediaCodecAdapter.Configuration): MediaCodecAdapter =
-        FrameTimesCodecAdapter(delegate.createAdapter(configuration))
+        FrameTimesCodecAdapter(delegate.createAdapter(configuration), configuration.surface, configuration.format.width)
 }
 
 private class FrameTimesCodecAdapter(
     delegate: MediaCodecAdapter,
+    private var surface: Surface?,
+    private val width: Int,
 ) : ForwardingMediaCodecAdapter(delegate) {
     private val times = FrameTimes()
+
+    init {
+        Picture.on(surface, width)
+    }
+
+    override fun setOutputSurface(surface: Surface) {
+        super.setOutputSurface(surface)
+        this.surface = surface
+        Picture.on(surface, width)
+    }
+
+    override fun release() {
+        Picture.off(surface)
+        super.release()
+    }
 
     override fun queueInputBuffer(
         index: Int,

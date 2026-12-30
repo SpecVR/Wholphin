@@ -306,6 +306,8 @@ class MainActivity : AppCompatActivity() {
             navigationManager.leave = null
             backHome.isEnabled = false
             moveTaskToBack(true)
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0) // the home screen has its own way back
             navigationManager.replace(Destination.Home())
         }
     }

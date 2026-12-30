@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import coil3.imageLoader
 import coil3.request.ImageRequest
+import com.github.damontecres.wholphin.home.ScreenHold
 import com.github.damontecres.wholphin.services.hilt.DefaultCoroutineScope
 import com.github.damontecres.wholphin.ui.components.ScreensaverItem
 import com.github.damontecres.wholphin.ui.formatDate
@@ -58,6 +59,7 @@ class ScreensaverService
         val state: StateFlow<ScreensaverState> = _state
 
         val keepScreenOn = MutableStateFlow(false)
+        private val hold = ScreenHold()
 
         private var waitJob: Job? = null
         private var dimJob: Job? = null
@@ -68,12 +70,12 @@ class ScreensaverService
                     _state.update {
                         val enabled =
                             prefs.appPreferences.interfacePreferences.screensaverPreference.enabled
-                        keepScreenOnInternal(enabled)
+                        keepScreenOnInternal(enabled || hold.held) // a setting changing must not let go of a film
                         ScreensaverState(
                             enabled = enabled,
                             enabledTemp = false,
                             active = false,
-                            paused = false,
+                            paused = hold.held,
                             dimEnabled = prefs.appPreferences.interfacePreferences.screensaverPreference.dimEnabled,
                             dimActive = false,
                         )
@@ -171,8 +173,17 @@ class ScreensaverService
         /**
          * Signal to the OS for keeping the screen on such as during playback or when the in-app screensaver is active
          */
-        fun keepScreenOn(keep: Boolean) {
+        fun keepScreenOn(
+            keep: Boolean,
+            who: Any = this,
+        ) {
+            if (!hold.ask(who, keep)) {
+                Timber.d("Something newer is keeping the screen on")
+                return
+            }
             scope.launchDefault {
+                // As it is now, since these may run in a different order than they were asked in
+                val keep = hold.held
                 val screensaverEnabled = state.value.enabled
                 val dimEnabled = state.value.dimEnabled
                 Timber.d("Keep screen on: %s, screensaverEnabled=%s", keep, screensaverEnabled)

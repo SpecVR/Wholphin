@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -329,7 +330,9 @@ class MainActivity : AppCompatActivity() {
         window.attributes = window.attributes.apply { alpha = 0f }
         val turn = ++hidden
         val reveal = Runnable { if (hidden == turn) show() }
-        Ready.onPicture = { window.decorView.post(reveal) }
+        // The home screen's zoom takes this long; a film that's ready sooner waits for it
+        val earliest = SystemClock.uptimeMillis() + intent.getLongExtra("after", 0L).coerceIn(0L, 2000L)
+        Ready.onPicture = { window.decorView.postDelayed(reveal, (earliest - SystemClock.uptimeMillis()).coerceAtLeast(0L)) }
         // Something's slow: better to show the loading page than nothing
         window.decorView.postDelayed(reveal, 3000)
     }
